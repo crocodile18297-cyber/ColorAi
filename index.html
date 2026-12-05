@@ -4,10 +4,10 @@
 </style></head><body><main>
 <header class="top"><div class="brand">Color<span>AI</span> <small style="font-size:11px;color:#a3a6bc;font-weight:500">MANGA STUDIO</small></div><div class="pill">Бесплатная локальная AI</div></header>
 <section class="hero"><h1>Верни манге <span style="color:var(--accent)">цвет.</span></h1><p>Нейросеть, обученная на манге. Раскрашивание выполняется прямо в браузере — без платных API и лимита запросов. Цветовые подсказки помогают направлять результат.</p></section>
-<section class="panel"><div id="drop" class="drop"><strong>Загрузи чёрно-белую страницу</strong><small>Нажми здесь или выбери изображение из галереи · PNG, JPG, WEBP</small><input id="file" type="file" accept="image/*" class="hidden"></div><div class="actions"><button id="choose">Выбрать изображение</button><button id="loadModel" class="secondary">Загрузить AI-модель</button></div><div id="status" class="status">Модель ещё не загружена. При первом запуске скачивается файл около 100–200 МБ.</div><div class="bar"><i id="progress"></i></div></section>
+<section class="panel"><div id="drop" class="drop"><strong>Загрузи чёрно-белую страницу</strong><small>Нажми здесь или выбери изображение из галереи · PNG, JPG, WEBP</small><input id="file" type="file" accept="image/*" class="hidden"></div><div class="actions"><button id="choose">Выбрать изображение</button><button id="loadModel" class="secondary">Загрузить AI-модель</button></div><div id="status" class="status">Модель ещё не загружена. При первом запуске скачивается файл нейросети (около 122 МБ).</div><div class="bar"><i id="progress"></i></div></section>
 <section id="editor" class="panel hidden"><div class="grid"><div><div class="label">ОРИГИНАЛ · НАЖИМАЙ НА ОБЛАСТИ, ЧТОБЫ ДОБАВИТЬ ЦВЕТОВУЮ ПОДСКАЗКУ</div><div class="preview"><img id="original" alt="Оригинальная манга"></div></div><div><div class="label">РЕЗУЛЬТАТ AI</div><div class="preview"><img id="result" alt="Раскрашенная манга"></div></div></div>
 <div class="notice" style="margin-top:16px">Автоматическая раскраска работает. Ручные цветовые подсказки временно отключены: текущий файл нейросети не принимает их на вход. Подключу их отдельно, чтобы выбранный цвет действительно влиял на нужную область.</div>
-<div class="actions"><button id="run" disabled>Раскрасить страницу</button><button id="save" class="secondary" disabled>Сохранить PNG</button></div><div id="runStatus" class="status"></div><div class="notice">Модель автоматически определяет цвета. Ручная настройка отдельных областей пока отключена, чтобы не показывать неработающие инструменты.</div></section>
+<div class="actions"><button id="run" disabled>Раскрасить страницу</button><button id="save" class="secondary" disabled>Сохранить PNG</button></div><div id="runStatus" class="status"></div><div class="notice">Для ускорения на телефоне изображение обрабатывается с максимальной стороной 768 пикселей. Сохранённый PNG будет иметь это разрешение.</div></section>
 <div class="footer">ColorAI · Open-source model ColorUNet-Manga-61M · MIT · Вычисления на устройстве. Страница не отправляет изображения на сервер.</div>
 </main><script type="module">
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.22.0/dist/ort.webgpu.min.mjs';
@@ -26,7 +26,7 @@ busy=true;$('run').disabled=true;$('save').disabled=true;runStatus('Подгот
 try{
   // Модель принимает два отдельных изображения: исходную яркость gray и уменьшенную копию small.
   // Оба входа обязательны; одного тензора [1,5,H,W] недостаточно.
-  const maxSide=1400;
+  const maxSide=768;
   const scale=Math.min(1,maxSide/Math.max(source.naturalWidth,source.naturalHeight));
   const W=Math.max(32,Math.round(source.naturalWidth*scale));
   const H=Math.max(32,Math.round(source.naturalHeight*scale));
@@ -46,11 +46,14 @@ try{
   }
   const gray=makeGrayTensor(W,H);
   const small=makeGrayTensor(sw,sh);
-  runStatus('Нейросеть раскрашивает…');
+  runStatus('Нейросеть раскрашивает страницу 768 px. На телефоне это должно работать заметно легче…');
   const outputs=await session.run({gray,small});
   const result=outputs.rgb||outputs[session.outputNames[0]];
   if(!result)throw new Error('Модель не вернула изображение rgb');
-  const out=result.data,dims=result.dims,oh=dims[2],ow=dims[3],n=ow*oh;
+  const out=result.data,dims=result.dims;
+  if(dims.length!==4||dims[1]!==3)throw new Error('Неожиданный формат выхода модели: '+dims.join('×'));
+  const oh=dims[2],ow=dims[3],n=ow*oh;
+  if(!out||out.length!==3*n)throw new Error('Нейросеть вернула пустой или неполный результат');
   const canvas=document.createElement('canvas');canvas.width=ow;canvas.height=oh;
   const ctx=canvas.getContext('2d');const image=ctx.createImageData(ow,oh);
   for(let i=0;i<n;i++){
@@ -60,9 +63,12 @@ try{
     image.data[i*4+3]=255;
   }
   ctx.putImageData(image,0,0);
-  outputUrl=canvas.toDataURL('image/png');$('result').src=outputUrl;
+  outputUrl=canvas.toDataURL('image/png');
+  const resultImg=$('result');
+  resultImg.onload=()=>{runStatus('Готово. Страница раскрашена. Можно сохранить PNG.');};
+  resultImg.onerror=()=>{runStatus('Ошибка показа результата. Попробуй загрузить изображение ещё раз.');};
+  resultImg.src=outputUrl;
   $('save').disabled=false;
-  runStatus('Готово. Изображение раскрашено.');
 }catch(e){console.error(e);runStatus('Ошибка обработки: '+(e.message||e));}
 finally{busy=false;$('run').disabled=!session||!source}
 }
