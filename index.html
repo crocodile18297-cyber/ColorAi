@@ -22,17 +22,14 @@ $('loadModel').onclick=loadModel;
 
 async function colorize(){
 if(!source||!session||busy)return;
-busy=true;$('run').disabled=true;$('save').disabled=true;runStatus('Подготавливаю изображение…');
+busy=true;$('run').disabled=true;$('save').disabled=true;runStatus('Подготавливаю оригинал и уменьшенную копию…');
 try{
-  // Модель принимает два отдельных изображения: исходную яркость gray и уменьшенную копию small.
-  // Оба входа обязательны; одного тензора [1,5,H,W] недостаточно.
-  const maxSide=768;
-  const scale=Math.min(1,maxSide/Math.max(source.naturalWidth,source.naturalHeight));
-  const W=Math.max(32,Math.round(source.naturalWidth*scale));
-  const H=Math.max(32,Math.round(source.naturalHeight*scale));
-  const smallScale=768/Math.max(W,H);
-  const sw=Math.max(32,Math.round((W*smallScale)/32)*32);
-  const sh=Math.max(32,Math.round((H*smallScale)/32)*32);
+  // Точная схема из официального web demo модели:
+  // gray = исходный размер, small = длинная сторона 768 px, размеры кратны 32.
+  const W=source.naturalWidth,H=source.naturalHeight;
+  const scale=768/Math.max(W,H);
+  const sw=Math.max(32,Math.round((W*scale)/32)*32);
+  const sh=Math.max(32,Math.round((H*scale)/32)*32);
   function makeGrayTensor(width,height){
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d',{willReadFrequently:true});
@@ -44,18 +41,21 @@ try{
       gray[i]=(0.299*pixels[j]+0.587*pixels[j+1]+0.114*pixels[j+2])/255;
     return new ort.Tensor('float32',gray,[1,1,height,width]);
   }
+  runStatus('Готовлю два входа нейросети…');
   const gray=makeGrayTensor(W,H);
   const small=makeGrayTensor(sw,sh);
-  runStatus('Нейросеть раскрашивает страницу 768 px. На телефоне это должно работать заметно легче…');
+  runStatus('Нейросеть раскрашивает… Первый запуск может занять больше времени.');
   const outputs=await session.run({gray,small});
   const result=outputs.rgb||outputs[session.outputNames[0]];
   if(!result)throw new Error('Модель не вернула изображение rgb');
   const out=result.data,dims=result.dims;
   if(dims.length!==4||dims[1]!==3)throw new Error('Неожиданный формат выхода модели: '+dims.join('×'));
   const oh=dims[2],ow=dims[3],n=ow*oh;
+  if(ow!==W||oh!==H)throw new Error('Размер результата '+ow+'×'+oh+' не совпадает с оригиналом '+W+'×'+H);
   if(!out||out.length!==3*n)throw new Error('Нейросеть вернула пустой или неполный результат');
-  const canvas=document.createElement('canvas');canvas.width=ow;canvas.height=oh;
-  const ctx=canvas.getContext('2d');const image=ctx.createImageData(ow,oh);
+  runStatus('Собираю цветное изображение…');
+  const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext('2d');const image=ctx.createImageData(W,H);
   for(let i=0;i<n;i++){
     image.data[i*4]=Math.max(0,Math.min(255,Math.round(out[i]*255)));
     image.data[i*4+1]=Math.max(0,Math.min(255,Math.round(out[n+i]*255)));
@@ -65,8 +65,8 @@ try{
   ctx.putImageData(image,0,0);
   outputUrl=canvas.toDataURL('image/png');
   const resultImg=$('result');
-  resultImg.onload=()=>{runStatus('Готово. Страница раскрашена. Можно сохранить PNG.');};
-  resultImg.onerror=()=>{runStatus('Ошибка показа результата. Попробуй загрузить изображение ещё раз.');};
+  resultImg.onload=()=>runStatus('Готово. Страница раскрашена. Можно сохранить PNG.');
+  resultImg.onerror=()=>runStatus('Ошибка показа результата. Попробуй загрузить изображение ещё раз.');
   resultImg.src=outputUrl;
   $('save').disabled=false;
 }catch(e){console.error(e);runStatus('Ошибка обработки: '+(e.message||e));}
